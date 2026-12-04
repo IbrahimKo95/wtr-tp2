@@ -1,7 +1,7 @@
 import express from "express";
 import cors from "cors";
 import { Server } from "socket.io";
-import type { Participant } from "./types.js";
+import type { Participant, Poll, Vote } from "./types.js";
 
 const app = express();
 app.use(cors());
@@ -15,6 +15,10 @@ const io = new Server(server, {
 
 const ROOMS = ["salle-1", "salle-2", "salle-3"];
 const participants = new Map<string, Participant>();
+const polls: Poll[] = [];
+const votes: Vote[] = [];
+
+type Ack = (res: { ok: boolean; error?: string }) => void;
 
 function getPseudo(auth: { pseudo?: string }): string {
   return String(auth.pseudo ?? "").trim();
@@ -25,6 +29,18 @@ function sendPresence(room: string) {
     .filter((p) => p.room === room)
     .map((p) => p.pseudo);
   io.to(room).emit("room:presence", pseudos);
+}
+
+function getOpenPoll(room: string): Poll | undefined {
+  return polls.find((p) => p.room === room && p.open);
+}
+
+function getResults(poll: Poll): Record<string, number> {
+  const results: Record<string, number> = {};
+  for (const choice of poll.choices) {
+    results[choice] = votes.filter((v) => v.pollId === poll.id && v.choice === choice).length;
+  }
+  return results;
 }
 
 io.use((socket, next) => {
@@ -57,6 +73,10 @@ io.on("connection", (socket) => {
     participant.room = room;
     socket.emit("room:joined", room);
     sendPresence(room);
+    const poll = getOpenPoll(room);
+    if (poll) {
+      socket.emit("poll:open", { poll, results: getResults(poll) });
+    }
   });
 
   socket.on("disconnect", () => {
@@ -64,5 +84,54 @@ io.on("connection", (socket) => {
     if (participant.room) {
       sendPresence(participant.room);
     }
+  });
+});
+
+const admin = io.of("/admin");
+
+admin.use((socket, next) => {
+  const token = socket.handshake.auth.token;
+  if (!token || token !== process.env.ADMIN_TOKEN) {
+    return next(new Error("Token invalide"));
+  }
+  next();
+});
+
+admin.on("connection", (socket) => {
+  socket.emit("rooms", ROOMS);
+
+  socket.on("poll:open", (data: { room: string; question: string; choices: string[] }, ack: Ack) => {
+    const question = String(data.question ?? "").trim();
+    const choices = (data.choices ?? []).map((c) => String(c).trim()).filter((c) => c !== "");
+    if (!ROOMS.includes(data.room)) {
+      return ack({ ok: false, error: "Salle inconnue" });
+    }
+    if (!question) {
+      return ack({ ok: false, error: "Question manquante" });
+    }
+    if (choices.length < 2 || choices.length > 4) {
+      return ack({ ok: false, error: "Il faut entre 2 et 4 choix" });
+    }
+    if (new Set(choices).size !== choices.length) {
+      return ack({ ok: false, error: "Choix en double" });
+    }
+    if (getOpenPoll(data.room)) {
+      return ack({ ok: false, error: "Un sondage est déjà ouvert dans cette salle" });
+    }
+    const poll: Poll = { id: polls.length + 1, room: data.room, question, choices, open: true };
+    polls.push(poll);
+    io.to(poll.room).emit("poll:open", { poll, results: getResults(poll) });
+    ack({ ok: true });
+  });
+
+  socket.on("poll:close", (room: string, ack: Ack) => {
+    const poll = getOpenPoll(room);
+    if (!poll) {
+      return ack({ ok: false, error: "Aucun sondage ouvert dans cette salle" });
+    }
+    poll.open = false;
+    io.to(room).emit("poll:closed", { poll, results: getResults(poll) });
+    admin.emit("poll:closed", { poll, results: getResults(poll) });
+    ack({ ok: true });
   });
 });

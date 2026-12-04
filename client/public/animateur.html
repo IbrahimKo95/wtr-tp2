@@ -6,5 +6,110 @@
 </head>
 <body>
   <h1>Animateur</h1>
+
+  <form id="login">
+    <input id="token" type="password" placeholder="Token">
+    <button>Se connecter</button>
+  </form>
+  <p id="error" style="color: red"></p>
+
+  <div id="panel" hidden>
+    <h2>Ouvrir un sondage</h2>
+    <form id="open">
+      <select id="room"></select>
+      <input id="question" placeholder="Question">
+      <input class="choice" placeholder="Choix 1">
+      <input class="choice" placeholder="Choix 2">
+      <input class="choice" placeholder="Choix 3">
+      <input class="choice" placeholder="Choix 4">
+      <button>Ouvrir</button>
+    </form>
+
+    <h2>Clore un sondage</h2>
+    <form id="close">
+      <select id="closeRoom"></select>
+      <button>Clore</button>
+    </form>
+
+    <p id="message"></p>
+    <div id="results"></div>
+  </div>
+
+  <script src="http://localhost:4000/socket.io/socket.io.js"></script>
+  <script>
+    let socket;
+
+    function showMessage(res, okText) {
+      const p = document.querySelector("#message");
+      if (res.ok) {
+        p.style.color = "green";
+        p.textContent = okText;
+      } else {
+        p.style.color = "red";
+        p.textContent = "Refusé : " + res.error;
+      }
+    }
+
+    document.querySelector("#login").addEventListener("submit", (e) => {
+      e.preventDefault();
+      if (socket) {
+        socket.disconnect();
+      }
+      const token = document.querySelector("#token").value;
+      socket = io("http://localhost:4000/admin", { auth: { token } });
+
+      socket.on("connect", () => {
+        document.querySelector("#error").textContent = "";
+        document.querySelector("#login").hidden = true;
+        document.querySelector("#panel").hidden = false;
+      });
+
+      socket.on("connect_error", (err) => {
+        document.querySelector("#error").textContent = "Connexion refusée : " + err.message;
+      });
+
+      socket.on("rooms", (rooms) => {
+        for (const id of ["#room", "#closeRoom"]) {
+          const select = document.querySelector(id);
+          select.innerHTML = "";
+          for (const room of rooms) {
+            const option = document.createElement("option");
+            option.value = room;
+            option.textContent = room;
+            select.append(option);
+          }
+        }
+      });
+
+      socket.on("poll:closed", ({ poll, results }) => {
+        const div = document.createElement("div");
+        const title = document.createElement("h3");
+        title.textContent = poll.room + " (clos) : " + poll.question;
+        div.append(title);
+        for (const choice of poll.choices) {
+          const line = document.createElement("p");
+          line.textContent = choice + " : " + results[choice];
+          div.append(line);
+        }
+        document.querySelector("#results").append(div);
+      });
+    });
+
+    document.querySelector("#open").addEventListener("submit", (e) => {
+      e.preventDefault();
+      const data = {
+        room: document.querySelector("#room").value,
+        question: document.querySelector("#question").value,
+        choices: [...document.querySelectorAll(".choice")].map((input) => input.value),
+      };
+      socket.emit("poll:open", data, (res) => showMessage(res, "Sondage ouvert"));
+    });
+
+    document.querySelector("#close").addEventListener("submit", (e) => {
+      e.preventDefault();
+      const room = document.querySelector("#closeRoom").value;
+      socket.emit("poll:close", room, (res) => showMessage(res, "Sondage clos"));
+    });
+  </script>
 </body>
 </html>

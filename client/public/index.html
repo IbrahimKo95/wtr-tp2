@@ -18,9 +18,24 @@
   <p id="current"></p>
   <ul id="presence"></ul>
 
+  <div id="poll"></div>
+
   <script src="http://localhost:4000/socket.io/socket.io.js"></script>
   <script>
     let socket;
+
+    function showPoll(poll, results) {
+      const div = document.querySelector("#poll");
+      div.innerHTML = "";
+      const title = document.createElement("h2");
+      title.textContent = poll.open ? poll.question : poll.question + " (clos)";
+      div.append(title);
+      for (const choice of poll.choices) {
+        const line = document.createElement("p");
+        line.textContent = choice + " : " + results[choice];
+        div.append(line);
+      }
+    }
 
     document.querySelector("#login").addEventListener("submit", (e) => {
       e.preventDefault();
@@ -53,7 +68,11 @@
 
       socket.on("room:joined", (room) => {
         document.querySelector("#current").textContent = "Salle : " + room;
+        document.querySelector("#poll").innerHTML = "";
       });
+
+      socket.on("poll:open", ({ poll, results }) => showPoll(poll, results));
+      socket.on("poll:closed", ({ poll, results }) => showPoll(poll, results));
 
       socket.on("room:presence", (pseudos) => {
         const ul = document.querySelector("#presence");
