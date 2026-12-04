@@ -32,6 +32,11 @@
     </form>
 
     <p id="message"></p>
+
+    <h2>Salles</h2>
+    <ul id="stats"></ul>
+
+    <h2>Résultats</h2>
     <div id="results"></div>
   </div>
 
@@ -81,17 +86,32 @@
         }
       });
 
-      socket.on("poll:closed", ({ poll, results }) => {
-        const div = document.createElement("div");
+      socket.on("admin:stats", (stats) => {
+        const ul = document.querySelector("#stats");
+        ul.innerHTML = "";
+        for (const s of stats) {
+          const li = document.createElement("li");
+          li.textContent = s.room + " : " + s.present + " présent(s), " + s.voted + " vote(s)";
+          ul.append(li);
+        }
+      });
+
+      socket.on("poll:results", ({ poll, results }) => {
+        let div = document.querySelector("#poll-" + poll.id);
+        if (!div) {
+          div = document.createElement("div");
+          div.id = "poll-" + poll.id;
+          document.querySelector("#results").prepend(div);
+        }
+        div.innerHTML = "";
         const title = document.createElement("h3");
-        title.textContent = poll.room + " (clos) : " + poll.question;
+        title.textContent = poll.room + (poll.open ? "" : " (clos)") + " : " + poll.question;
         div.append(title);
         for (const choice of poll.choices) {
           const line = document.createElement("p");
           line.textContent = choice + " : " + results[choice];
           div.append(line);
         }
-        document.querySelector("#results").append(div);
       });
     });
 

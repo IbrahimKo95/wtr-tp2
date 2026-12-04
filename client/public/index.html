@@ -19,6 +19,7 @@
   <ul id="presence"></ul>
 
   <div id="poll"></div>
+  <p id="voteMessage"></p>
 
   <script src="http://localhost:4000/socket.io/socket.io.js"></script>
   <script>
@@ -32,9 +33,28 @@
       div.append(title);
       for (const choice of poll.choices) {
         const line = document.createElement("p");
-        line.textContent = choice + " : " + results[choice];
+        line.textContent = choice + " : " + results[choice] + " ";
+        if (poll.open) {
+          const btn = document.createElement("button");
+          btn.textContent = "Voter";
+          btn.onclick = () => vote(poll.id, choice);
+          line.append(btn);
+        }
         div.append(line);
       }
+    }
+
+    function vote(pollId, choice) {
+      socket.emit("vote", { pollId, choice }, (res) => {
+        const p = document.querySelector("#voteMessage");
+        if (res.ok) {
+          p.style.color = "green";
+          p.textContent = "Vote accepté";
+        } else {
+          p.style.color = "red";
+          p.textContent = "Vote refusé : " + res.error;
+        }
+      });
     }
 
     document.querySelector("#login").addEventListener("submit", (e) => {
@@ -69,9 +89,14 @@
       socket.on("room:joined", (room) => {
         document.querySelector("#current").textContent = "Salle : " + room;
         document.querySelector("#poll").innerHTML = "";
+        document.querySelector("#voteMessage").textContent = "";
       });
 
-      socket.on("poll:open", ({ poll, results }) => showPoll(poll, results));
+      socket.on("poll:open", ({ poll, results }) => {
+        document.querySelector("#voteMessage").textContent = "";
+        showPoll(poll, results);
+      });
+      socket.on("poll:results", ({ poll, results }) => showPoll(poll, results));
       socket.on("poll:closed", ({ poll, results }) => showPoll(poll, results));
 
       socket.on("room:presence", (pseudos) => {

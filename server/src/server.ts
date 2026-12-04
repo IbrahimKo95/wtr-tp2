@@ -12,6 +12,7 @@ const server = app.listen(PORT, () => console.log(`http://localhost:${PORT}`));
 const io = new Server(server, {
   cors: { origin: "*" },
 });
+const admin = io.of("/admin");
 
 const ROOMS = ["salle-1", "salle-2", "salle-3"];
 const participants = new Map<string, Participant>();
@@ -29,6 +30,26 @@ function sendPresence(room: string) {
     .filter((p) => p.room === room)
     .map((p) => p.pseudo);
   io.to(room).emit("room:presence", pseudos);
+  sendStats();
+}
+
+function sendStats() {
+  const stats = ROOMS.map((room) => {
+    const poll = getOpenPoll(room);
+    return {
+      room,
+      present: [...participants.values()].filter((p) => p.room === room).length,
+      voted: poll ? votes.filter((v) => v.pollId === poll.id).length : 0,
+    };
+  });
+  admin.emit("admin:stats", stats);
+}
+
+function sendResults(poll: Poll) {
+  const data = { poll, results: getResults(poll) };
+  io.to(poll.room).emit("poll:results", data);
+  admin.emit("poll:results", data);
+  sendStats();
 }
 
 function getOpenPoll(room: string): Poll | undefined {
@@ -79,6 +100,25 @@ io.on("connection", (socket) => {
     }
   });
 
+  socket.on("vote", (data: { pollId: number; choice: string }, ack: Ack) => {
+    const poll = polls.find((p) => p.id === data.pollId);
+    if (!poll || !poll.open) {
+      return ack({ ok: false, error: "Sondage clos" });
+    }
+    if (participant.room !== poll.room) {
+      return ack({ ok: false, error: "Vous n'êtes pas dans la salle du sondage" });
+    }
+    if (!poll.choices.includes(data.choice)) {
+      return ack({ ok: false, error: "Choix inconnu" });
+    }
+    if (votes.some((v) => v.pollId === poll.id && v.pseudo === participant.pseudo)) {
+      return ack({ ok: false, error: "Vous avez déjà voté" });
+    }
+    votes.push({ pollId: poll.id, pseudo: participant.pseudo, choice: data.choice });
+    ack({ ok: true });
+    sendResults(poll);
+  });
+
   socket.on("disconnect", () => {
     participants.delete(participant.pseudo);
     if (participant.room) {
@@ -86,8 +126,6 @@ io.on("connection", (socket) => {
     }
   });
 });
-
-const admin = io.of("/admin");
 
 admin.use((socket, next) => {
   const token = socket.handshake.auth.token;
@@ -99,6 +137,7 @@ admin.use((socket, next) => {
 
 admin.on("connection", (socket) => {
   socket.emit("rooms", ROOMS);
+  sendStats();
 
   socket.on("poll:open", (data: { room: string; question: string; choices: string[] }, ack: Ack) => {
     const question = String(data.question ?? "").trim();
@@ -121,7 +160,9 @@ admin.on("connection", (socket) => {
     const poll: Poll = { id: polls.length + 1, room: data.room, question, choices, open: true };
     polls.push(poll);
     io.to(poll.room).emit("poll:open", { poll, results: getResults(poll) });
+    admin.emit("poll:results", { poll, results: getResults(poll) });
     ack({ ok: true });
+    sendStats();
   });
 
   socket.on("poll:close", (room: string, ack: Ack) => {
@@ -131,7 +172,8 @@ admin.on("connection", (socket) => {
     }
     poll.open = false;
     io.to(room).emit("poll:closed", { poll, results: getResults(poll) });
-    admin.emit("poll:closed", { poll, results: getResults(poll) });
+    admin.emit("poll:results", { poll, results: getResults(poll) });
     ack({ ok: true });
+    sendStats();
   });
 });
