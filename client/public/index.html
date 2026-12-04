@@ -7,10 +7,64 @@
 <body>
   <h1>Participant</h1>
 
+  <form id="login">
+    <input id="pseudo" placeholder="Pseudo">
+    <button>Se connecter</button>
+  </form>
+  <p id="error" style="color: red"></p>
+  <p id="me"></p>
+
+  <div id="rooms"></div>
+  <p id="current"></p>
+  <ul id="presence"></ul>
+
   <script src="http://localhost:4000/socket.io/socket.io.js"></script>
   <script>
-    const socket = io("http://localhost:4000");
-    socket.on("connect", () => console.log("Connecté :", socket.id));
+    let socket;
+
+    document.querySelector("#login").addEventListener("submit", (e) => {
+      e.preventDefault();
+      if (socket) {
+        socket.disconnect();
+      }
+      const pseudo = document.querySelector("#pseudo").value;
+      socket = io("http://localhost:4000", { auth: { pseudo } });
+
+      socket.on("connect", () => {
+        document.querySelector("#error").textContent = "";
+        document.querySelector("#login").hidden = true;
+        document.querySelector("#me").textContent = "Connecté en tant que " + pseudo.trim();
+      });
+
+      socket.on("connect_error", (err) => {
+        document.querySelector("#error").textContent = "Connexion refusée : " + err.message;
+      });
+
+      socket.on("rooms", (rooms) => {
+        const div = document.querySelector("#rooms");
+        div.innerHTML = "";
+        for (const room of rooms) {
+          const btn = document.createElement("button");
+          btn.textContent = room;
+          btn.onclick = () => socket.emit("room:join", room);
+          div.append(btn);
+        }
+      });
+
+      socket.on("room:joined", (room) => {
+        document.querySelector("#current").textContent = "Salle : " + room;
+      });
+
+      socket.on("room:presence", (pseudos) => {
+        const ul = document.querySelector("#presence");
+        ul.innerHTML = "";
+        for (const p of pseudos) {
+          const li = document.createElement("li");
+          li.textContent = p;
+          ul.append(li);
+        }
+      });
+    });
   </script>
 </body>
 </html>
